@@ -9,11 +9,11 @@ public class WaveSpawner : MonoBehaviour
     public class WaveConfig
     {
         public string waveName = "Cycle 1";
-        public int orcCount = 5;
+        public int orcCount = 10;
         public int tulkunCount = 0;
         public float spawnInterval = 1.2f;
-        [Tooltip("Indeks Spawn Points yang aktif pada wave ini (misal: 0 = Utara, 1 = Timur)")]
-        public int[] activeSpawnPointIndices = { 0 };
+        [Tooltip("Isi 0, 1, 2, 3 untuk 4 arah. Jika Size 0, otomatis acak dari semua Spawn Points.")]
+        public int[] activeSpawnPointIndices = { 0, 1, 2, 3 };
     }
 
     [Header("Referensi Prefab Musuh")]
@@ -23,25 +23,28 @@ public class WaveSpawner : MonoBehaviour
     [Header("Titik Spawn & Target")]
     [SerializeField] private Transform[] spawnPoints;
     [SerializeField] private Transform coreTarget;
+    [Tooltip("Jarak sebar acak di sekitar titik spawn agar musuh tidak menumpuk")]
+    [SerializeField] private float spawnSpreadRadius = 1.0f;
 
-    [Header("Konfigurasi Gelombang (Minimal 3-4 Siklus)")]
+    [Header("Konfigurasi Gelombang")]
     [SerializeField] private List<WaveConfig> waves = new List<WaveConfig>();
 
     public int CurrentWaveNumber => currentWaveIndex + 1;
     public int TotalWaves => waves.Count;
     public bool IsWaveActive { get; private set; }
 
-    // Event untuk UI, GameManager, dan Solar Node
-    public event Action<int, int> OnWaveStarted;   // (waveSaatIni, totalWave)
-    public event Action<int> OnWaveCompleted;      // (waveYangSelesai)
-    public event Action OnAllWavesCompleted;       // Kondisi Menang (Win)
+    public event Action<int, int> OnWaveStarted;
+    public event Action<int> OnWaveCompleted;
+    public event Action OnAllWavesCompleted;
 
     private int currentWaveIndex = 0;
-    private int aliveEnemies = 0;
     private bool isSpawning = false;
+    private readonly List<EnemyController> activeEnemies = new List<EnemyController>();
 
     private void Start()
     {
+        Time.timeScale = 1f;
+
         if (coreTarget == null)
         {
             GameObject coreObj = GameObject.FindGameObjectWithTag("Core");
@@ -49,11 +52,40 @@ public class WaveSpawner : MonoBehaviour
         }
     }
 
-    // Hubungkan fungsi ini ke tombol UI "Start Wave"
+    private void Update()
+    {
+        // Pantau musuh yang sudah hancur (termasuk yang Destroy saat menabrak Core)
+        if (IsWaveActive && !isSpawning)
+        {
+            activeEnemies.RemoveAll(enemy => enemy == null);
+            if (activeEnemies.Count == 0)
+            {
+                CompleteCurrentWave();
+            }
+        }
+    }
+
     public void StartNextWave()
     {
-        if (IsWaveActive || currentWaveIndex >= waves.Count) return;
+        if (IsWaveActive)
+        {
+            Debug.LogWarning($"[WaveSpawner] Tidak bisa mulai: Wave {CurrentWaveNumber} masih berjalan (sisa musuh: {activeEnemies.Count}).");
+            return;
+        }
 
+        if (waves == null || currentWaveIndex >= waves.Count)
+        {
+            Debug.LogWarning($"[WaveSpawner] Semua wave sudah selesai! (Total wave di Inspector: {waves?.Count ?? 0})");
+            return;
+        }
+
+        if (spawnPoints == null || spawnPoints.Length == 0)
+        {
+            Debug.LogError("[WaveSpawner] Spawn Points kosong di Inspector!");
+            return;
+        }
+
+        Debug.Log($"[WaveSpawner] Memulai Wave {CurrentWaveNumber} dari {TotalWaves}...");
         StartCoroutine(SpawnWaveRoutine(waves[currentWaveIndex]));
     }
 
@@ -61,73 +93,82 @@ public class WaveSpawner : MonoBehaviour
     {
         IsWaveActive = true;
         isSpawning = true;
+        activeEnemies.Clear();
         OnWaveStarted?.Invoke(CurrentWaveNumber, TotalWaves);
 
-        // Susun daftar musuh yang akan muncul pada wave ini
         List<EnemyController> spawnQueue = new List<EnemyController>();
-        for (int i = 0; i < wave.orcCount; i++) spawnQueue.Add(orcPrefab);
-        for (int i = 0; i < wave.tulkunCount; i++) spawnQueue.Add(tulkunPrefab);
+        if (orcPrefab != null)
+            for (int i = 0; i < wave.orcCount; i++) spawnQueue.Add(orcPrefab);
+        if (tulkunPrefab != null)
+            for (int i = 0; i < wave.tulkunCount; i++) spawnQueue.Add(tulkunPrefab);
 
-        // Acak urutan kemunculan agar Orc dan Tulkun bercampur alami
         for (int i = 0; i < spawnQueue.Count; i++)
         {
             int randomIndex = UnityEngine.Random.Range(i, spawnQueue.Count);
             (spawnQueue[i], spawnQueue[randomIndex]) = (spawnQueue[randomIndex], spawnQueue[i]);
         }
 
-        // Munculkan musuh satu per satu
+        float interval = Mathf.Max(0.1f, wave.spawnInterval);
+
         foreach (EnemyController prefabToSpawn in spawnQueue)
         {
             SpawnEnemy(prefabToSpawn, wave.activeSpawnPointIndices);
-            yield return new WaitForSeconds(wave.spawnInterval);
+            yield return new WaitForSeconds(interval);
         }
 
         isSpawning = false;
-        CheckWaveCompletion();
     }
 
     private void SpawnEnemy(EnemyController prefab, int[] allowedIndices)
     {
-        if (prefab == null || spawnPoints.Length == 0) return;
+        if (prefab == null || spawnPoints == null || spawnPoints.Length == 0) return;
 
-        // Pilih titik spawn secara acak dari indeks yang diizinkan pada wave ini
-        int chosenIndex = 0;
+        int chosenIndex;
         if (allowedIndices != null && allowedIndices.Length > 0)
         {
             int rawIndex = allowedIndices[UnityEngine.Random.Range(0, allowedIndices.Length)];
             chosenIndex = Mathf.Clamp(rawIndex, 0, spawnPoints.Length - 1);
         }
+        else
+        {
+            chosenIndex = UnityEngine.Random.Range(0, spawnPoints.Length);
+        }
 
         Transform point = spawnPoints[chosenIndex];
-        EnemyController enemyInstance = Instantiate(prefab, point.position, Quaternion.identity);
+        if (point == null) return;
+
+        Vector2 randomOffset = UnityEngine.Random.insideUnitCircle * spawnSpreadRadius;
+        Vector3 spawnPos = point.position + new Vector3(randomOffset.x, randomOffset.y, 0f);
+
+        EnemyController enemyInstance = Instantiate(prefab, spawnPos, Quaternion.identity);
         enemyInstance.SetTarget(coreTarget);
 
-        aliveEnemies++;
+        activeEnemies.Add(enemyInstance);
         enemyInstance.OnEnemyDied += HandleEnemyDied;
     }
 
     private void HandleEnemyDied(EnemyController enemy)
     {
-        enemy.OnEnemyDied -= HandleEnemyDied;
-        aliveEnemies = Mathf.Max(0, aliveEnemies - 1);
-        CheckWaveCompletion();
+        if (enemy != null)
+        {
+            enemy.OnEnemyDied -= HandleEnemyDied;
+            activeEnemies.Remove(enemy);
+        }
     }
 
-    private void CheckWaveCompletion()
+    private void CompleteCurrentWave()
     {
-        // Wave selesai jika semua musuh sudah selesai di-spawn DAN semuanya sudah mati
-        if (!isSpawning && aliveEnemies <= 0 && IsWaveActive)
+        IsWaveActive = false;
+        int finishedWave = CurrentWaveNumber;
+        currentWaveIndex++;
+
+        Debug.Log($"[WaveSpawner] Wave {finishedWave} selesai! Siap untuk Wave berikutnya.");
+        OnWaveCompleted?.Invoke(finishedWave);
+
+        if (currentWaveIndex >= waves.Count)
         {
-            IsWaveActive = false;
-            int finishedWave = CurrentWaveNumber;
-            currentWaveIndex++;
-
-            OnWaveCompleted?.Invoke(finishedWave);
-
-            if (currentWaveIndex >= waves.Count)
-            {
-                OnAllWavesCompleted?.Invoke();
-            }
+            Debug.Log("[WaveSpawner] Seluruh wave telah selesai (MENANG)!");
+            OnAllWavesCompleted?.Invoke();
         }
     }
 }

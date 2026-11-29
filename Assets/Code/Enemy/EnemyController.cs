@@ -2,8 +2,7 @@ using UnityEngine;
 
 public class EnemyController : MonoBehaviour
 {
-    
-public event System.Action<EnemyController> OnEnemyDied;
+    public event System.Action<EnemyController> OnEnemyDied;
 
     public enum EnemyType
     {
@@ -23,8 +22,10 @@ public event System.Action<EnemyController> OnEnemyDied;
     [SerializeField] private Transform targetCore;
     [SerializeField] private float stopDistance = 0.8f;
 
+    private ArcReactorHealth coreHealth;
     private int currentHealth;
     private float attackTimer;
+    private bool isDead = false;
 
     // Otomatis mengisi nilai default saat memilih Orc atau Tulkun di Inspector
     private void OnValidate()
@@ -57,14 +58,18 @@ public event System.Action<EnemyController> OnEnemyDied;
             GameObject coreObj = GameObject.FindGameObjectWithTag("Core");
             if (coreObj != null)
             {
-                targetCore = coreObj.transform;
+                SetTarget(coreObj.transform);
             }
+        }
+        else
+        {
+            coreHealth = targetCore.GetComponent<ArcReactorHealth>();
         }
     }
 
     private void Update()
     {
-        if (targetCore == null) return;
+        if (isDead || targetCore == null) return;
 
         float distance = Vector2.Distance(transform.position, targetCore.position);
 
@@ -79,7 +84,7 @@ public event System.Action<EnemyController> OnEnemyDied;
         }
         else
         {
-            // Menyerang secara berkala saat sudah sampai di depan target
+            // Menyerang secara berkala saat sudah sampai di depan Core
             attackTimer += Time.deltaTime;
             if (attackTimer >= attackInterval)
             {
@@ -91,12 +96,26 @@ public event System.Action<EnemyController> OnEnemyDied;
 
     private void AttackTarget()
     {
-        // Nanti dihubungkan ke skrip kesehatan bangunan / Core
-        Debug.Log($"{enemyType} menyerang sebesar {attackDamage} damage!");
+        if (coreHealth == null && targetCore != null)
+        {
+            coreHealth = targetCore.GetComponent<ArcReactorHealth>();
+        }
+
+        if (coreHealth != null)
+        {
+            if (coreHealth.IsDestroyed) return;
+            coreHealth.TakeDamage(attackDamage);
+        }
+        else
+        {
+            Debug.LogWarning($"[EnemyController] {enemyType} menyerang, tetapi komponen ArcReactorHealth tidak ditemukan pada {targetCore.name}!");
+        }
     }
 
     public void TakeDamage(int damage)
     {
+        if (isDead || damage <= 0) return;
+
         currentHealth -= damage;
         if (currentHealth <= 0)
         {
@@ -106,16 +125,25 @@ public event System.Action<EnemyController> OnEnemyDied;
 
     private void Die()
     {
+        if (isDead) return;
+        isDead = true;
+
         if (ResourceManager.Instance != null)
         {
             ResourceManager.Instance.AddMithril(mithrilReward);
         }
+
+        OnEnemyDied?.Invoke(this);
         Destroy(gameObject);
     }
 
-    // Bisa dipanggil oleh WaveSpawner saat memunculkan musuh
+    // Dipanggil oleh WaveSpawner saat memunculkan musuh
     public void SetTarget(Transform newTarget)
     {
         targetCore = newTarget;
+        if (targetCore != null)
+        {
+            coreHealth = targetCore.GetComponent<ArcReactorHealth>();
+        }
     }
 }
