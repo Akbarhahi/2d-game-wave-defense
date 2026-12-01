@@ -1,171 +1,110 @@
-using System;
-using UnityEngine;
 using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
 
 public class ArcReactorHealth : MonoBehaviour
 {
-    [Serializable]
-    public struct UpgradeCost
-    {
-        public int mithrilRequired;
-        public int energyRequired;
-    }
-
-    [Header("Pengaturan Darah & Level")]
-    [SerializeField] private int baseHealth = 100;
-    [SerializeField] private int bonusHealthPerLevel = 100;
+    [Header("Pengaturan Health & Level")]
+    [SerializeField] private int currentLevel = 1;
     [SerializeField] private int maxLevel = 3;
+    [SerializeField] private int maxHealth = 500;
+    [SerializeField] private int healthIncreasePerLevel = 250;
 
-    [Header("Biaya Upgrade (Index 0 = Lv 1->2, Index 1 = Lv 2->3)")]
-    [SerializeField] private UpgradeCost[] upgradeCosts = new UpgradeCost[]
-    {
-        new UpgradeCost { mithrilRequired = 200, energyRequired = 0 }, // Level 1 ke 2
-        new UpgradeCost { mithrilRequired = 300, energyRequired = 2 }  // Level 2 ke 3
-    };
+    [Header("Pengaturan Biaya Upgrade")]
+    [SerializeField] private int upgradeCost = 50;
+    [SerializeField] private int costIncreasePerLevel = 50;
 
-    [Header("Referensi UI")]
-    [SerializeField] private TMP_Text healthText;
-    [SerializeField] private TMP_Text levelText;
-    [SerializeField] private TMP_Text upgradeCostText;
+    [Header("Referensi Panel & Teks UI")]
+    [SerializeField] private GameObject arcReactorUIPanel;
+    [SerializeField] private TextMeshProUGUI levelText;
+    [SerializeField] private TextMeshProUGUI healthText;
+    [SerializeField] private TextMeshProUGUI upgradeCostText;
 
-    public int CurrentLevel { get; private set; } = 1;
-    public int MaxLevel => maxLevel;
-    public int MaxHealth => baseHealth + (CurrentLevel - 1) * bonusHealthPerLevel;
-    public int CurrentHealth { get; private set; }
-    public bool IsDestroyed { get; private set; }
+    private int currentHealth;
+    private bool isPanelOpen = false;
 
-    public event Action<int, int> OnHealthChanged; // (currentHealth, maxHealth)
-    public event Action<int> OnUpgraded;           // (newLevel)
-    public event Action OnCoreDestroyed;
-
-    private void Awake()
-    {
-        CurrentLevel = 1;
-        CurrentHealth = MaxHealth;
-    }
+    // Tambahkan properti ini di dalam class ArcReactorHealth
+    public bool IsDestroyed => currentHealth <= 0;
 
     private void Start()
     {
+        currentHealth = maxHealth;
+
+        // Sembunyikan panel upgrade saat game pertama kali mulai
+        if (arcReactorUIPanel != null)
+        {
+            arcReactorUIPanel.SetActive(false);
+        }
+
         UpdateUI();
     }
 
-    // Panggil fungsi ini dari EnemyController saat musuh menyerang Core
-    public void TakeDamage(int damage)
+    // Dipanggil otomatis oleh Unity saat objek ArcReactor diklik mouse
+    private void OnMouseDown()
     {
-        if (IsDestroyed || damage <= 0) return;
+        // Cegah klik tembus jika kursor sedang menekan tombol UI di atasnya
+        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
+            return;
 
-        CurrentHealth = Mathf.Max(0, CurrentHealth - damage);
-        Debug.Log($"[ArcReactor] Terkena {damage} damage! Sisa darah: {CurrentHealth}/{MaxHealth}");
+        TogglePanel();
+    }
 
-        UpdateUI();
-        OnHealthChanged?.Invoke(CurrentHealth, MaxHealth);
-
-        if (CurrentHealth <= 0)
+    public void TogglePanel()
+    {
+        isPanelOpen = !isPanelOpen;
+        if (arcReactorUIPanel != null)
         {
-            HandleCoreDestroyed();
+            arcReactorUIPanel.SetActive(isPanelOpen);
+        }
+
+        if (isPanelOpen)
+        {
+            UpdateUI();
         }
     }
 
-    public void TakeDamage(float damage)
-    {
-        TakeDamage(Mathf.RoundToInt(damage));
-    }
-
-    // Hubungkan fungsi ini ke tombol UI "Upgrade"
+    // Hubungkan fungsi ini ke tombol "upgrade" (Button)
     public void UpgradeReactor()
     {
-        if (IsDestroyed) return;
+        if (currentLevel >= maxLevel) return;
 
-        if (CurrentLevel >= maxLevel)
+        // Cek dan kurangi Mithril melalui ResourceManager
+        if (ResourceManager.Instance != null && ResourceManager.Instance.TrySpendMithril(upgradeCost))
         {
-            Debug.LogWarning($"[ArcReactor] Sudah mencapai level maksimal (Level {maxLevel})!");
-            return;
+            currentLevel++;
+            maxHealth += healthIncreasePerLevel;
+            currentHealth = maxHealth; // Sekaligus memulihkan HP penuh saat naik level
+            upgradeCost += costIncreasePerLevel;
+
+            UpdateUI();
         }
+    }
 
-        int costIndex = CurrentLevel - 1;
-        if (upgradeCosts == null || costIndex >= upgradeCosts.Length)
-        {
-            Debug.LogError($"[ArcReactor] Biaya upgrade untuk Level {CurrentLevel} belum diatur di Inspector!");
-            return;
-        }
-
-        if (ResourceManager.Instance == null)
-        {
-            Debug.LogError("[ArcReactor] ResourceManager.Instance tidak ditemukan di Scene!");
-            return;
-        }
-
-        UpgradeCost cost = upgradeCosts[costIndex];
-
-        if (!TrySpendResources(cost.mithrilRequired, cost.energyRequired))
-        {
-            Debug.LogWarning($"[ArcReactor] Bahan tidak cukup! Butuh {cost.mithrilRequired} Mithril & {cost.energyRequired} Energy.");
-            return;
-        }
-
-        CurrentLevel++;
-        CurrentHealth = Mathf.Min(MaxHealth, CurrentHealth + bonusHealthPerLevel);
-
-        Debug.Log($"[ArcReactor] Berhasil upgrade ke Level {CurrentLevel}! Darah: {CurrentHealth}/{MaxHealth}.");
-
+    public void TakeDamage(int damage)
+    {
+        currentHealth = Mathf.Max(0, currentHealth - damage);
         UpdateUI();
-        OnUpgraded?.Invoke(CurrentLevel);
-        OnHealthChanged?.Invoke(CurrentHealth, MaxHealth);
-    }
 
-    private bool TrySpendResources(int mithrilCost, int energyCost)
-    {
-        ResourceManager rm = ResourceManager.Instance;
-
-        // Pastikan Mithril cukup dan kapasitas Energy tersedia sebelum memotong keduanya
-        if (rm.CurrentMithril < mithrilCost || !rm.HasEnoughEnergy(energyCost))
+        if (currentHealth <= 0)
         {
-            return false;
+            Debug.Log("Arc Reactor Hancur! Game Over.");
+            // Nanti panggil GameManager.Instance.TriggerGameOver();
         }
-
-        if (mithrilCost > 0) rm.TrySpendMithril(mithrilCost);
-        if (energyCost > 0) rm.TryUseEnergy(energyCost);
-
-        return true;
-    }
-
-    public void Heal(int amount)
-    {
-        if (IsDestroyed || amount <= 0) return;
-
-        CurrentHealth = Mathf.Min(MaxHealth, CurrentHealth + amount);
-        UpdateUI();
-        OnHealthChanged?.Invoke(CurrentHealth, MaxHealth);
-    }
-
-    private void HandleCoreDestroyed()
-    {
-        IsDestroyed = true;
-        Debug.Log("[ArcReactor] HANCUR! Game Over.");
-        OnCoreDestroyed?.Invoke();
     }
 
     private void UpdateUI()
     {
-        if (healthText != null)
-            healthText.text = $"{CurrentHealth} / {MaxHealth}";
-
         if (levelText != null)
-            levelText.text = $"Lv. {CurrentLevel}/{maxLevel}";
+            levelText.text = $"Level {currentLevel}";
+
+        if (healthText != null)
+            healthText.text = $"{currentHealth} / {maxHealth}";
 
         if (upgradeCostText != null)
         {
-            if (CurrentLevel >= maxLevel)
-            {
-                upgradeCostText.text = "MAX LEVEL";
-            }
-            else if (upgradeCosts != null && (CurrentLevel - 1) < upgradeCosts.Length)
-            {
-                UpgradeCost nextCost = upgradeCosts[CurrentLevel - 1];
-                upgradeCostText.text = nextCost.energyRequired > 0
-                    ? $"{nextCost.mithrilRequired} Mithril + {nextCost.energyRequired} Energy"
-                    : $"{nextCost.mithrilRequired} Mithril";
-            }
+            upgradeCostText.text = currentLevel >= maxLevel
+                ? "MAX LEVEL"
+                : $"Cost: {upgradeCost}";
         }
     }
 }
