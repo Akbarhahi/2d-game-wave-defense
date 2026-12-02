@@ -12,8 +12,8 @@ public class WaveSpawner : MonoBehaviour
         public int orcCount = 10;
         public int tulkunCount = 0;
         public float spawnInterval = 1.2f;
-        [Tooltip("Isi 0, 1, 2, 3 untuk 4 arah. Jika Size 0, otomatis acak dari semua Spawn Points.")]
-        public int[] activeSpawnPointIndices = { 0, 1, 2, 3 };
+        [Tooltip("Isi 0, 1, 2 untuk 3 portal depan. Jika Size 0, otomatis acak dari semua Spawn Points.")]
+        public int[] activeSpawnPointIndices = { 0, 1, 2 };
     }
 
     [Header("Referensi Prefab Musuh")]
@@ -142,6 +142,7 @@ public class WaveSpawner : MonoBehaviour
 
         EnemyController enemyInstance = Instantiate(prefab, spawnPos, Quaternion.identity);
         enemyInstance.SetTarget(coreTarget);
+        enemyInstance.ApplyWaveScaling(CurrentWaveNumber);
 
         activeEnemies.Add(enemyInstance);
         enemyInstance.OnEnemyDied += HandleEnemyDied;

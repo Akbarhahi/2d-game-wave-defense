@@ -10,49 +10,67 @@ public class EnemyController : MonoBehaviour
         Tulkun
     }
 
-    [Header("Tipe & Base Stats")]
+    [Header("Tipe & Base Stats (Wave 1)")]
     [SerializeField] private EnemyType enemyType = EnemyType.Orc;
-    [SerializeField] private int maxHealth = 30;
+    [SerializeField] private int maxHealth = 200;
     [SerializeField] private float moveSpeed = 3.5f;
-    [SerializeField] private int attackDamage = 10;
+    [SerializeField] private int attackDamage = 250;
     [SerializeField] private float attackInterval = 1.0f;
     [SerializeField] private int mithrilReward = 5;
 
-    [Header("Target Pergerakan")]
+    [Header("Scaling Per Wave")]
+    [SerializeField] private int healthPerWave = 50;
+    [SerializeField] private int attackPerWave = 100;
+
+    [Header("Target Pergerakan & Deteksi Bangunan")]
     [SerializeField] private Transform targetCore;
     [SerializeField] private float stopDistance = 0.8f;
+    [SerializeField] private float buildingDetectRadius = 8.0f;
+    [SerializeField] private bool onlyAttackUnlockedTurrets = false;
 
     private ArcReactorHealth coreHealth;
+    private PulseTurret currentTurretTarget;
+    private Transform currentMoveTarget;
     private int currentHealth;
     private float attackTimer;
     private bool isDead = false;
 
-    // Otomatis mengisi nilai default saat memilih Orc atau Tulkun di Inspector
     private void OnValidate()
     {
         if (enemyType == EnemyType.Orc)
         {
-            maxHealth = 30;
+            maxHealth = 200;
             moveSpeed = 3.5f;
-            attackDamage = 10;
+            attackDamage = 250;
             attackInterval = 1.0f;
             mithrilReward = 5;
+            healthPerWave = 50;
+            attackPerWave = 100;
         }
         else if (enemyType == EnemyType.Tulkun)
         {
-            maxHealth = 150;
+            maxHealth = 400;
             moveSpeed = 1.2f;
-            attackDamage = 35;
+            attackDamage = 300;
             attackInterval = 1.8f;
             mithrilReward = 15;
+            healthPerWave = 100;
+            attackPerWave = 150;
         }
+    }
+
+    private void Awake()
+    {
+        currentHealth = maxHealth;
     }
 
     private void Start()
     {
-        currentHealth = maxHealth;
+        if (currentHealth <= 0)
+        {
+            currentHealth = maxHealth;
+        }
 
-        // Jika targetCore belum diisi manual, cari objek bertag "Core" secara otomatis
         if (targetCore == null)
         {
             GameObject coreObj = GameObject.FindGameObjectWithTag("Core");
@@ -67,24 +85,35 @@ public class EnemyController : MonoBehaviour
         }
     }
 
+    // Panggil dari WaveSpawner saat spawn musuh (waveNumber dimulai dari 1)
+    public void ApplyWaveScaling(int waveNumber)
+    {
+        int bonusWaves = Mathf.Max(0, waveNumber - 1);
+        maxHealth += bonusWaves * healthPerWave;
+        attackDamage += bonusWaves * attackPerWave;
+        currentHealth = maxHealth;
+    }
+
     private void Update()
     {
-        if (isDead || targetCore == null) return;
+        if (isDead) return;
 
-        float distance = Vector2.Distance(transform.position, targetCore.position);
+        UpdateCurrentTarget();
+
+        if (currentMoveTarget == null) return;
+
+        float distance = Vector2.Distance(transform.position, currentMoveTarget.position);
 
         if (distance > stopDistance)
         {
-            // Bergerak mendekati Core
             transform.position = Vector2.MoveTowards(
                 transform.position,
-                targetCore.position,
+                currentMoveTarget.position,
                 moveSpeed * Time.deltaTime
             );
         }
         else
         {
-            // Menyerang secara berkala saat sudah sampai di depan Core
             attackTimer += Time.deltaTime;
             if (attackTimer >= attackInterval)
             {
@@ -94,8 +123,56 @@ public class EnemyController : MonoBehaviour
         }
     }
 
+    private void UpdateCurrentTarget()
+    {
+        PulseTurret nearestTurret = FindNearestTurret();
+
+        if (nearestTurret != null)
+        {
+            currentTurretTarget = nearestTurret;
+            currentMoveTarget = nearestTurret.transform;
+        }
+        else
+        {
+            currentTurretTarget = null;
+            currentMoveTarget = targetCore;
+        }
+    }
+
+    private PulseTurret FindNearestTurret()
+    {
+        PulseTurret[] turrets = FindObjectsByType<PulseTurret>(FindObjectsSortMode.None);
+
+        float shortestDistance = buildingDetectRadius;
+        PulseTurret nearest = null;
+
+        foreach (PulseTurret turret in turrets)
+        {
+            if (turret == null || turret.CurrentHealth <= 0) continue;
+            if (onlyAttackUnlockedTurrets && !turret.IsUnlocked) continue;
+
+            float distance = Vector2.Distance(transform.position, turret.transform.position);
+            if (distance <= shortestDistance)
+            {
+                shortestDistance = distance;
+                nearest = turret;
+            }
+        }
+
+        return nearest;
+    }
+
     private void AttackTarget()
     {
+        if (currentTurretTarget != null)
+        {
+            if (currentTurretTarget.CurrentHealth > 0)
+            {
+                currentTurretTarget.TakeDamage(attackDamage);
+            }
+            return;
+        }
+
         if (coreHealth == null && targetCore != null)
         {
             coreHealth = targetCore.GetComponent<ArcReactorHealth>();
@@ -105,10 +182,6 @@ public class EnemyController : MonoBehaviour
         {
             if (coreHealth.IsDestroyed) return;
             coreHealth.TakeDamage(attackDamage);
-        }
-        else
-        {
-            Debug.LogWarning($"[EnemyController] {enemyType} menyerang, tetapi komponen ArcReactorHealth tidak ditemukan pada {targetCore.name}!");
         }
     }
 
@@ -137,7 +210,6 @@ public class EnemyController : MonoBehaviour
         Destroy(gameObject);
     }
 
-    // Dipanggil oleh WaveSpawner saat memunculkan musuh
     public void SetTarget(Transform newTarget)
     {
         targetCore = newTarget;
@@ -145,5 +217,11 @@ public class EnemyController : MonoBehaviour
         {
             coreHealth = targetCore.GetComponent<ArcReactorHealth>();
         }
+    }
+
+    private void OnDrawGizmosSelected()
+    {
+        Gizmos.color = Color.yellow;
+        Gizmos.DrawWireSphere(transform.position, buildingDetectRadius);
     }
 }

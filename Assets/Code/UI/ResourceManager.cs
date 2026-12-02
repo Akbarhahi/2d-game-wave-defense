@@ -6,7 +6,7 @@ public class ResourceManager : MonoBehaviour
     public static ResourceManager Instance { get; private set; }
 
     [Header("Pengaturan Awal Mithril")]
-    [SerializeField] private int startingMithril = 100;
+    [SerializeField] private int startingMithril = 20000;
 
     [Header("Pengaturan Awal Energy")]
     [SerializeField] private int baseMaxEnergy = 3;
